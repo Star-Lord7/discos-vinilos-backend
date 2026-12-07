@@ -245,16 +245,19 @@ export class ProductsService {
         },
         category: {
           select: {
+            id: true,
             name: true,
           },
         },
         artist: {
           select: {
+            id: true,
             name: true,
           },
         },
         genre: {
           select: {
+            id: true,
             name: true,
           },
         },
@@ -268,42 +271,188 @@ export class ProductsService {
     return product;
   }
 
-  async update(id: string, updateProductDto: UpdateProductDto) {
+  async update(
+    id: string,
+    updateProductDto: UpdateProductDto,
+    image?: Express.Multer.File,
+  ) {
+    let uploadedPath: string | undefined;
+
     try {
-      const updatedProduct = await this.prisma.product.update({
+      // Buscar el producto actual
+      const product = await this.prisma.product.findUnique({
         where: { id },
-        data: updateProductDto,
+        include: {
+          images: true,
+        },
       });
+
+      if (!product) {
+        throw new NotFoundException(`Producto con el id ${id} no encontrado`);
+      }
+
+      // Obtener las relaciones finales del producto
+      const categoryId = updateProductDto.categoryId ?? product.categoryId;
+
+      const artistId = updateProductDto.artistId ?? product.artistId;
+
+      const genreId = updateProductDto.genreId ?? product.genreId;
+
+      // Verificar que las relaciones existan
+      await this.categoriesService.findOne(categoryId);
+      await this.artistsService.findOne(artistId);
+      await this.genresService.findOne(genreId);
+
+      // Verificar que el género pertenezca a la categoría
+      const genre = await this.prisma.genre.findUnique({
+        where: {
+          id: genreId,
+        },
+        select: {
+          categoryId: true,
+        },
+      });
+
+      if (genre?.categoryId !== categoryId) {
+        throw new BadRequestException(
+          'El género seleccionado no pertenece a la categoría indicada',
+        );
+      }
+
+      // Obtener la portada actual
+      const currentCover = product.images.find((image) => image.isPrimary);
+
+      // Subir nueva portada únicamente si se recibe una imagen
+      const newCover = image ? await this.uploadCover(image) : undefined;
+
+      uploadedPath = newCover?.path;
+
+      // Actualizar producto y portada en una transacción
+      const updatedProduct = await this.prisma.$transaction(async (tx) => {
+        await tx.product.update({
+          where: { id },
+          data: updateProductDto,
+        });
+
+        if (newCover) {
+          if (currentCover) {
+            // Reemplazar la URL de la portada existente
+            await tx.productImage.update({
+              where: {
+                id: currentCover.id,
+              },
+              data: {
+                url: newCover.url,
+              },
+            });
+          } else {
+            // Crear una portada si el producto no tiene una
+            await tx.productImage.create({
+              data: {
+                productId: id,
+                url: newCover.url,
+                isPrimary: true,
+                order: 0,
+              },
+            });
+          }
+        }
+
+        return tx.product.findUniqueOrThrow({
+          where: { id },
+          include: {
+            images: true,
+            category: true,
+            artist: true,
+            genre: true,
+          },
+        });
+      });
+
+      // La nueva portada ya está registrada en PostgreSQL
+      uploadedPath = undefined;
+
+      // Eliminar la portada anterior de Supabase
+      if (newCover && currentCover) {
+        const oldPath = this.getCoverPath(currentCover.url);
+
+        if (oldPath) {
+          await this.deleteCover(oldPath);
+        }
+      }
 
       return {
         message: 'Producto actualizado correctamente',
-        data: {
-          id: updatedProduct.id,
-          name: updatedProduct.name,
-          album: updatedProduct.album,
-          description: updatedProduct.description,
-          price: updatedProduct.price,
-          stock: updatedProduct.stock,
-          year: updatedProduct.year,
-          format: updatedProduct.format,
-          recordLabel: updatedProduct.recordLabel,
-          catalogCode: updatedProduct.catalogCode,
-          active: updatedProduct.active,
-          categoryId: updatedProduct.categoryId,
-          artistId: updatedProduct.artistId,
-          genreId: updatedProduct.genreId,
-        },
+        data: updatedProduct,
       };
     } catch (error) {
+      // Si falla la actualización, eliminar la nueva portada
+      if (uploadedPath) {
+        await this.deleteCover(uploadedPath);
+      }
+
       this.handleDBExceptions(error);
+    }
+  }
+
+  private getCoverPath(url: string): string | null {
+    try {
+      const imageUrl = new URL(url);
+      const supabaseUrl = new URL(process.env.SUPABASE_URL!);
+
+      if (imageUrl.origin !== supabaseUrl.origin) {
+        return null;
+      }
+
+      const prefix = `/storage/v1/object/public/${this.bucket}/`;
+
+      if (!imageUrl.pathname.startsWith(prefix)) {
+        return null;
+      }
+
+      const path = decodeURIComponent(imageUrl.pathname.slice(prefix.length));
+
+      return path.startsWith('products/') ? path : null;
+    } catch {
+      return null;
     }
   }
 
   async remove(id: string) {
     try {
-      await this.prisma.product.delete({
+      // Buscar producto e imágenes asociadas
+      const product = await this.prisma.product.findUnique({
         where: { id },
+        include: {
+          images: true,
+        },
       });
+
+      if (!product) {
+        throw new NotFoundException(`Producto con el id ${id} no encontrado`);
+      }
+
+      // Eliminar registros de la base de datos
+      await this.prisma.$transaction(async (tx) => {
+        await tx.productImage.deleteMany({
+          where: {
+            productId: id,
+          },
+        });
+
+        await tx.product.delete({
+          where: { id },
+        });
+      });
+
+      // Eliminar imágenes almacenadas en Supabase
+      for (const image of product.images) {
+        const path = this.getCoverPath(image.url);
+
+        if (path) {
+          await this.deleteCover(path);
+        }
+      }
 
       return {
         message: 'Producto eliminado correctamente',
@@ -311,6 +460,20 @@ export class ProductsService {
       };
     } catch (error) {
       this.handleDBExceptions(error);
+    }
+  }
+
+  private async deleteCover(path: string): Promise<void> {
+    try {
+      const { error } = await this.supabase.storage
+        .from(this.bucket)
+        .remove([path]);
+
+      if (error) {
+        console.error('No se pudo eliminar la portada:', path, error.message);
+      }
+    } catch (error) {
+      console.error('Error eliminando portada:', path, error);
     }
   }
 
