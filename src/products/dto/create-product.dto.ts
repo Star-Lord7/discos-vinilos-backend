@@ -24,7 +24,7 @@ export class CreateProductDto {
 
   @IsString()
   @IsOptional()
-  @MinLength(3)
+  //@MinLength(3)
   description: string;
 
   @Type(() => Number)
@@ -53,12 +53,12 @@ export class CreateProductDto {
 
   @IsString()
   @IsOptional()
-  @MinLength(3)
+  //@MinLength(3)
   recordLabel: string;
 
   @IsString()
   @IsOptional()
-  @MinLength(3)
+  //@MinLength(3)
   catalogCode: string;
 
   @IsString()
