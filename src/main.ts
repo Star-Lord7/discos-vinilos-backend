@@ -16,11 +16,16 @@ async function bootstrap() {
       transform: true,
     }),
   );
+  const allowedOrigins = (process.env.CORS_ORIGINS ?? '')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+
+  if (allowedOrigins.length === 0) {
+    throw new Error('Configura CORS_ORIGINS antes de iniciar el backend');
+  }
   app.enableCors({
-    origin: [
-      'http://localhost:5173',
-      'https://discos-vinilos-frontend.vercel.app',
-    ],
+    origin: allowedOrigins,
     credentials: true,
   });
   app.useStaticAssets(join(process.cwd(), 'uploads'), {
