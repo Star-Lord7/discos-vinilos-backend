@@ -8,7 +8,7 @@ export class CreateGenreDto {
 
   @IsString()
   @IsOptional()
-  @MinLength(3)
+  //@MinLength(3)
   description?: string;
 
   @IsString()

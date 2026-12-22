@@ -8,11 +8,11 @@ export class CreateArtistDto {
 
   @IsString()
   @IsOptional()
-  @MinLength(3)
+  //@MinLength(3)
   country?: string;
 
   @IsString()
   @IsOptional()
-  @MinLength(3)
+  //@MinLength(3)
   photo?: string;
 }

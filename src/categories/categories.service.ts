@@ -146,18 +146,37 @@ export class CategoriesService {
         name: true,
         description: true,
         active: true,
+        categoryId: true,
+        category: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+      },
+      orderBy: {
+        name: 'asc',
       },
     });
   }
 
-  private handleDBExceptions(error: any) {
-    if (error.code === 'P2002')
-      throw new ConflictException('La categoria ya existe en la base de datos');
+  private handleDBExceptions(error: any): never {
+    if (error.code === 'P2002') {
+      throw new ConflictException('La categoría ya existe en la base de datos');
+    }
 
     if (error.code === 'P2025') {
       throw new NotFoundException('Categoría no encontrada');
     }
-    // this.logger.error(error);
+
+    if (error.code === 'P2003') {
+      throw new ConflictException(
+        'No se puede eliminar la categoría porque tiene discos o géneros asociados',
+      );
+    }
+
+    console.error(error);
+
     throw new InternalServerErrorException(
       'Error inesperado, revisar logs del servidor',
     );
