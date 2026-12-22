@@ -138,6 +138,11 @@ export class ArtistsService {
     if (error.code === 'P2025') {
       throw new NotFoundException('Artista no encontrado');
     }
+    if (error.code === 'P2003') {
+      throw new ConflictException(
+        'No se puede eliminar el artista porque tiene discos asociados',
+      );
+    }
     // this.logger.error(error);
     throw new InternalServerErrorException(
       'Error inesperado, revisar logs del servidor',
